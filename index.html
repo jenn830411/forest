@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>森林保育英文連連看（純文字 + 發音）</title>
+  <style>
+    :root { --green:#2e7d32; --light:#e8f5e9; --card:#fff; --accent:#66bb6a; --line:#43a047; }
+    *{box-sizing:border-box}
+    body{margin:0;padding:16px;font-family:"Microsoft JhengHei",system-ui,-apple-system;background:var(--light);color:#1b1b1b}
+    h1{margin:6px 0 12px;color:var(--green);font-size:28px}
+    .sub{color:#456;margin-bottom:8px}
+    .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+    button{background:var(--green);color:#fff;border:none;padding:10px 12px;border-radius:12px;cursor:pointer;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+    button:hover{background:#1b5e20}
+    .badge{background:#fff;border:2px solid var(--accent);color:#2e7d32;padding:6px 10px;border-radius:999px;font-weight:700}
+    .board{position:relative;display:flex;justify-content:center;align-items:flex-start;gap:28px;max-width:900px;margin:0 auto}
+    .col{width:min(42vw,380px);max-width:380px;min-width:240px;display:flex;flex-direction:column;gap:10px;position:relative}
+    .col h3{margin:4px 0;color:#2e7d32}
+    .item{background:var(--card);border:2px solid var(--accent);border-radius:14px;padding:12px 14px;cursor:pointer;user-select:none;box-shadow:0 2px 8px rgba(0,0,0,.08);position:relative;transition:transform .08s ease,background .2s,border-color .2s}
+    .item:hover{transform:translateY(-1px)}
+    .item.selected{outline:3px solid #ffca28}
+    .item.matched{background:#dcedc8;border-color:#9ccc65;color:#2e7d32;cursor:default}
+    #lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+    .footer{text-align:center;color:#567;margin-top:16px;font-size:14px}
+    .speaker{position:absolute;right:10px;top:10px;background:#fff;color:#2e7d32;border:1px solid #9ccc65;border-radius:999px;font-size:12px;padding:4px 6px;cursor:pointer}
+    .speaker:hover{filter:brightness(0.95)}
+    #testLog{background:#fff;border:1px solid #ddd;padding:8px 10px;border-radius:10px;max-width:900px;margin:10px auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre-wrap}
+    .ok{color:#2e7d32}.fail{color:#c62828}
+    @media(max-width:720px){.board{flex-direction:column;align-items:stretch;gap:10px}#lines{display:none}}
+  </style>
+</head>
+<body>
+  <h1>森林保育英文連連看（純文字）</h1>
+  <div class="sub">左邊是<strong>中文</strong>，右邊是<strong>英文</strong>。配對成功：上色＋畫連線＋（可選）自動發音。</div>
+
+  <div class="toolbar">
+    <button id="newGame">重新開始</button>
+    <button id="toggleSpeak" title="切換配對成功是否自動發音">配對自動發音：開</button>
+    <button id="runTests" title="執行內建測試（不影響遊戲）">執行測試</button>
+    <span id="moves" class="badge">步數：0</span>
+    <span id="found" class="badge">完成：0/10</span>
+    <span id="timer" class="badge">時間：0 秒</span>
+  </div>
+
+  <div class="board">
+    <svg id="lines"></svg>
+    <div class="col" id="leftCol" aria-label="中文卡">
+      <h3>中文</h3>
+    </div>
+    <div class="col" id="rightCol" aria-label="英文單字">
+      <h3>English</h3>
+    </div>
+  </div>
+
+  <div id="testLog" aria-live="polite" style="display:none"></div>
+  <div class="footer">提示：視窗縮放時，連線會自動重畫；手機上為避免重疊會暫時隱藏連線。</div>
+
+  <script>
+    // === 1) 詞庫（森林保育主題）— 純文字 ===
+    const VOCAB = [
+      { id: 1, en: 'forest', zh: '森林' },
+      { id: 2, en: 'trees', zh: '樹木' },
+      { id: 3, en: 'wildlife', zh: '野生動物' },
+      { id: 4, en: 'habitat', zh: '棲息地' },
+      { id: 5, en: 'logging', zh: '伐木' },
+      { id: 6, en: 'illegal logging', zh: '非法伐木' },
+      { id: 7, en: 'soil erosion', zh: '土壤侵蝕' },
+      { id: 8, en: 'rainforest', zh: '雨林' },
+      { id: 9, en: 'deforestation', zh: '森林濫伐' },
+      { id: 10, en: 'environmental protection', zh: '環境保護' },
+    ];
+
+    // === 2) 狀態變數 ===
+    let selectedLeft = null, selectedRight = null, moves = 0, found = 0, startTime = null, timerId = null;
+    let speakOnMatch = true;
+    const lines = []; // {id, path}
+
+    // === 3) DOM 快取 ===
+    const leftCol = document.getElementById('leftCol');
+    const rightCol = document.getElementById('rightCol');
+    const svg = document.getElementById('lines');
+    const movesEl = document.getElementById('moves');
+    const foundEl = document.getElementById('found');
+    const timerEl = document.getElementById('timer');
+    const btnToggleSpeak = document.getElementById('toggleSpeak');
+    document.getElementById('newGame').addEventListener('click', init);
+    document.getElementById('runTests').addEventListener('click', runTests);
+    btnToggleSpeak.addEventListener('click', () => { speakOnMatch = !speakOnMatch; btnToggleSpeak.textContent = `配對自動發音：${speakOnMatch ? '開' : '關'}`; });
+
+    // 工具：洗牌
+    function shuffle(arr){ const a=[...arr]; for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]];} return a; }
+
+    // 語音
+    function speak(word){ try{ const u=new SpeechSynthesisUtterance(word); u.lang='en-US'; speechSynthesis.speak(u);}catch(_){} }
+
+    function speakerBtn(text){ const b=document.createElement('button'); b.className='speaker'; b.type='button'; b.textContent='🔊'; b.title='播放發音'; b.addEventListener('click', (ev)=>{ ev.stopPropagation(); speak(text); }); return b; }
+
+    // 產生卡片（純文字）
+    function renderColumns(){
+      leftCol.querySelectorAll('.item').forEach(n=>n.remove());
+      rightCol.querySelectorAll('.item').forEach(n=>n.remove());
+      svg.innerHTML='';
+      const left = shuffle(VOCAB); const right = shuffle(VOCAB);
+
+      // 左：中文
+      left.forEach(v=>{
+        const el=document.createElement('div'); el.className='item'; el.dataset.side='left'; el.dataset.id=v.id; el.textContent=v.zh;
+        el.addEventListener('click', onItemClick);
+        leftCol.appendChild(el);
+      });
+
+      // 右：英文 + 發音按鈕
+      right.forEach(v=>{
+        const el=document.createElement('div'); el.className='item'; el.dataset.side='right'; el.dataset.id=v.id; el.textContent=v.en;
+        el.appendChild(speakerBtn(v.en));
+        el.addEventListener('click', onItemClick);
+        rightCol.appendChild(el);
+      });
+    }
+
+    // 點擊邏輯
+    function onItemClick(e){
+      const el = e.currentTarget; if (el.classList.contains('matched')) return;
+      const side = el.dataset.side;
+      if(side==='left'){ if(selectedLeft && selectedLeft!==el) selectedLeft.classList.remove('selected'); selectedLeft = el.classList.toggle('selected') ? el : null; }
+      else { if(selectedRight && selectedRight!==el) selectedRight.classList.remove('selected'); selectedRight = el.classList.toggle('selected') ? el : null; }
+
+      if(selectedLeft && selectedRight){
+        moves++; movesEl.textContent=`步數：${moves}`;
+        const ok = selectedLeft.dataset.id===selectedRight.dataset.id;
+        if(ok){
+          lockMatch(selectedLeft, selectedRight);
+          drawConnection(selectedLeft, selectedRight, selectedLeft.dataset.id);
+          if (speakOnMatch) speak(selectedRight.firstChild?.textContent || selectedRight.textContent);
+          selectedLeft=null; selectedRight=null; found++; foundEl.textContent=`完成：${found}/${VOCAB.length}`; if(found===VOCAB.length) finish();
+        } else {
+          const l=selectedLeft, r=selectedRight; [l,r].forEach(x=>x.classList.add('selected')); setTimeout(()=>{[l,r].forEach(x=>x.classList.remove('selected')); selectedLeft=null; selectedRight=null;},300);
+        }
+      }
+    }
+
+    function lockMatch(l,r){ l.classList.remove('selected'); r.classList.remove('selected'); l.classList.add('matched'); r.classList.add('matched'); l.style.pointerEvents='none'; r.style.pointerEvents='none'; }
+
+    // 繪線：二次貝茲
+    function drawConnection(elLeft, elRight, id){
+      const p1=centerOf(elLeft), p2=centerOf(elRight); const midX=(p1.x+p2.x)/2; const d=`M ${p1.x},${p1.y} C ${midX},${p1.y} ${midX},${p2.y} ${p2.x},${p2.y}`;
+      const path=document.createElementNS('http://www.w3.org/2000/svg','path'); path.setAttribute('d', d); path.setAttribute('fill','none'); path.setAttribute('stroke', getComputedStyle(document.documentElement).getPropertyValue('--line')||'#43a047'); path.setAttribute('stroke-width','3'); path.setAttribute('stroke-linecap','round'); svg.appendChild(path); lines.push({id, path});
+    }
+
+    function centerOf(el){ const a=el.getBoundingClientRect(); const b=svg.getBoundingClientRect(); return { x: a.left + a.width/2 - b.left, y: a.top + a.height/2 - b.top }; }
+
+    function redrawAllLines(){ lines.forEach(o=>o.path.remove()); lines.length=0; const matchedLeft=[...leftCol.querySelectorAll('.item.matched')]; matchedLeft.forEach(l=>{ const id=l.dataset.id; const r=rightCol.querySelector(`.item.matched[data-id="${id}"]`); if(r) drawConnection(l,r,id); }); }
+
+    function finish(){ clearInterval(timerId); setTimeout(()=>alert(`太厲害了！你用了 ${moves} 步，花了 ${Math.floor((Date.now()-startTime)/1000)} 秒完成全部配對！`), 50); }
+
+    function startTimer(){ startTime=Date.now(); clearInterval(timerId); timerId=setInterval(()=>{ const sec=Math.floor((Date.now()-startTime)/1000); timerEl.textContent=`時間：${sec} 秒`; }, 500); }
+
+    function init(){ selectedLeft=selectedRight=null; moves=0; found=0; movesEl.textContent='步數：0'; foundEl.textContent=`完成：0/${VOCAB.length}`; timerEl.textContent='時間：0 秒'; lines.forEach(o=>o.path.remove()); lines.length=0; renderColumns(); startTimer(); requestAnimationFrame(()=>redrawAllLines()); }
+
+    window.addEventListener('resize', ()=>{ redrawAllLines(); });
+
+    // === 4) 內建測試（已移除與圖片模式相關的舊測試，新增純文字測試） ===
+    function log(line, ok=true){ const box=document.getElementById('testLog'); box.style.display='block'; const span=document.createElement('div'); span.className=ok?'ok':'fail'; span.textContent=(ok?'✔ ':'✘ ')+line; box.appendChild(span); if(!ok) console.warn(line); else console.log(line); }
+    function click(el){ el.dispatchEvent(new MouseEvent('click',{bubbles:true})); }
+    function runTests(){
+      try{
+        init();
+        // T1: 生成卡片數量
+        const leftCount=leftCol.querySelectorAll('.item').length; const rightCount=rightCol.querySelectorAll('.item').length;
+        log(`左右欄均產生 ${VOCAB.length} 張卡片`, leftCount===VOCAB.length && rightCount===VOCAB.length);
+        // T2: 錯誤配對 + 步數 & 清空選取
+        const l1=leftCol.querySelector('.item'); const rWrong=[...rightCol.querySelectorAll('.item')].find(x=>x.dataset.id!==l1.dataset.id); const beforeMoves=moves; click(l1); click(rWrong);
+        setTimeout(()=>{ const cond=moves===beforeMoves+1 && !l1.classList.contains('selected') && !rWrong.classList.contains('selected'); log('錯誤配對會 +1 步 且清除選取', cond); },10);
+        // T3: 正確配對 matched & 完成數 +1 & 有連線
+        init(); const l2=leftCol.querySelector('.item'); const r2=rightCol.querySelector(`.item[data-id="${l2.dataset.id}"]`); const beforeFound=found; const beforePaths=svg.querySelectorAll('path').length; click(l2); click(r2);
+        setTimeout(()=>{ const afterPaths=svg.querySelectorAll('path').length; const cond=l2.classList.contains('matched') && r2.classList.contains('matched') && found===beforeFound+1 && afterPaths===beforePaths+1; log('正確配對：matched + 完成數 +1 + 新增一條連線', cond); },10);
+        // T4: 存在發音按鈕
+        const anyWord=rightCol.querySelector('.item'); const btn=anyWord.querySelector('.speaker'); log('英文卡片含發音按鈕', !!btn);
+      }catch(err){ log('測試執行發生錯誤：'+err.message,false); }
+    }
+
+    // 啟動
+    init();
+  </script>
+</body>
+</html>
